@@ -68,6 +68,8 @@ pub struct Text {
     next: u64,
     /// The step that was the last one when it was saved.
     saved: Option<u64>,
+    /// The first place that changed since somebody asked.
+    touched: Option<usize>,
 }
 
 impl Text {
@@ -81,6 +83,7 @@ impl Text {
             doing: Doing::Other,
             next: 1,
             saved: Some(0),
+            touched: None,
         }
     }
 
@@ -148,6 +151,15 @@ impl Text {
         self.doing = Doing::Other;
     }
 
+    /// The first place that is another one than when this was last asked.
+    pub fn take_touched(&mut self) -> Option<usize> {
+        self.touched.take()
+    }
+
+    fn touch(&mut self, at: usize) {
+        self.touched = Some(self.touched.map_or(at, |t| t.min(at)));
+    }
+
     fn put(rope: &mut Rope, at: usize, removed: usize, added: &str) {
         rope.remove(at..at + removed);
         rope.insert(at, added);
@@ -181,6 +193,7 @@ impl Text {
             return;
         }
         for c in &changes {
+            self.touch(c.at);
             Self::put(&mut self.rope, c.at, c.removed.chars().count(), &c.added);
         }
         let before = std::mem::replace(&mut self.selection, after);
@@ -306,6 +319,7 @@ impl Text {
             return false;
         };
         for c in step.changes.iter().rev() {
+            self.touch(c.at);
             Self::put(&mut self.rope, c.at, c.added.chars().count(), &c.removed);
         }
         self.selection = step.before;
@@ -319,6 +333,7 @@ impl Text {
             return false;
         };
         for c in &step.changes {
+            self.touch(c.at);
             Self::put(&mut self.rope, c.at, c.removed.chars().count(), &c.added);
         }
         self.selection = step.after;
@@ -395,6 +410,7 @@ mod tests {
         assert_eq!(text.selection(), Selection::at(8));
         assert!(!text.replace(&[(3..5, String::new()), (4..6, String::new())]));
         assert!(!text.replace(&[(0..99, String::new())]));
+        assert_eq!((text.take_touched(), text.take_touched()), (Some(0), None));
         text.undo();
         assert_eq!(text.rope().to_string(), "one two one");
     }

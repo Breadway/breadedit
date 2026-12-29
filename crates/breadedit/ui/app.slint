@@ -5,8 +5,8 @@ import { Theme } from "theme.slint";
 export { Theme }
 
 // Letters next to each other that can be drawn at once.
-export struct Piece { text: string, column: int }
-// What is behind some letters: 0 selected, 1 found, 2 the found one.
+export struct Piece { text: string, column: int, kind: int }
+// What is behind some letters: 0 selected, 1 found, 2 the found one, 3 a bracket.
 export struct Mark { from: int, width: int, kind: int }
 export struct Line { number: string, current: bool, pieces: [Piece], marks: [Mark] }
 export struct Tab { title: string, changed: bool }
@@ -329,14 +329,14 @@ export component Editor inherits Window {
                         x: mark.from * root.letter;
                         width: mark.width * root.letter;
                         height: 100%;
-                        background: mark.kind == 0 ? Theme.accent.with-alpha(30%) : mark.kind == 1 ? Theme.amber.with-alpha(25%) : Theme.amber.with-alpha(55%);
+                        background: mark.kind == 0 ? Theme.accent.with-alpha(30%) : mark.kind == 3 ? Theme.accent.with-alpha(45%) : mark.kind == 1 ? Theme.amber.with-alpha(25%) : Theme.amber.with-alpha(55%);
                     }
                     for piece in line.pieces: Text {
                         x: piece.column * root.letter;
                         height: 100%;
                         text: piece.text;
                         vertical-alignment: center;
-                        color: Theme.fg;
+                        color: Theme.code(piece.kind);
                         font-family: Theme.mono;
                         font-size: Theme.text-editor;
                     }

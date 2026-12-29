@@ -3,10 +3,11 @@
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use breadedit_engine::{
-    Draft, Encoding, Ending, Format, Loaded, Problem, Row, Stamp, Text, View, load, save,
+    Colours, Draft, Encoding, Ending, Format, Kind, Loaded, Problem, Row, Span, Stamp, Text, View, load, save,
 };
 
 use crate::keep::Settings;
@@ -24,6 +25,8 @@ pub struct Doc {
     pub drafted: Option<u64>,
     /// The file uses tabs, whatever the settings say.
     pub tabs: bool,
+    /// Nothing for plain text.
+    pub colours: Option<Colours>,
 }
 
 impl Doc {
@@ -38,6 +41,7 @@ impl Doc {
             over: 0.0,
             drafted: None,
             tabs: false,
+            colours: None,
         }
     }
 
@@ -48,6 +52,7 @@ impl Doc {
         if Stamp::of(path)?.is_some() {
             doc.take(load(path)?);
         }
+        doc.find_language();
         Ok(doc)
     }
 
@@ -58,6 +63,7 @@ impl Doc {
         doc.text.select(draft.cursor, draft.cursor);
         (doc.path, doc.stamp, doc.format) = (draft.path, draft.stamp, draft.format);
         doc.drafted = Some(doc.text.version());
+        doc.find_language();
         doc
     }
 
@@ -74,6 +80,7 @@ impl Doc {
             let place = self.text.selection().head;
             let file = load(path)?;
             self.take(file);
+            self.find_language();
             self.text.select(place, place);
         }
         Ok(())
@@ -82,9 +89,29 @@ impl Doc {
     pub fn save(&mut self, path: &Path, known: Option<&Stamp>) -> Result<(), Problem> {
         let stamp = save(path, &self.text.rope().to_string(), self.format, known)?;
         self.stamp = Some(stamp);
-        self.path = Some(path.to_owned());
+        if self.path.as_deref() != Some(path) {
+            self.path = Some(path.to_owned());
+            self.find_language();
+        }
         self.text.was_saved();
         Ok(())
+    }
+
+    fn find_language(&mut self) {
+        let first: String = self.text.rope().line(0).chars().take(200).collect();
+        self.colours = self.path.as_ref().and_then(|p| Colours::new(p, &first));
+    }
+
+    /// What the parts of some lines are, and whether that is certain.
+    pub fn spans(&mut self, lines: Range<usize>, time: Duration) -> (Vec<Vec<Span>>, bool) {
+        let touched = self.text.take_touched();
+        let Some(colours) = &mut self.colours else {
+            return (Vec::new(), true);
+        };
+        if let Some(place) = touched {
+            colours.changed(self.text.rope().char_to_line(place.min(self.text.len())));
+        }
+        colours.lines(self.text.rope(), lines, time)
     }
 
     pub fn draft(&self) -> impl FnOnce() -> Draft + Send + 'static {
@@ -133,10 +160,12 @@ impl Doc {
             Encoding::Utf16Le | Encoding::Utf16Be => "UTF-16",
             Encoding::Windows1252 => "Windows-1252",
         };
-        match self.format.ending {
-            Ending::Unix => encoding.into(),
-            Ending::Windows => format!("{encoding}  ·  Windows line endings"),
-        }
+        let ending = match self.format.ending {
+            Ending::Unix => "",
+            Ending::Windows => "  ·  Windows line endings",
+        };
+        let language = self.colours.as_ref().map_or("Plain text", Colours::name);
+        format!("{language}  ·  {encoding}{ending}")
     }
 
     pub fn wheel(&mut self, columns: f32, rows: f32) {
@@ -176,8 +205,9 @@ fn has_tabs(text: &str) -> bool {
 /// The parts of a row that can each be drawn at once, and the column each is
 /// at. A letter that another font may have to draw is on its own, so that the
 /// ones after it stay in their columns.
-pub fn pieces(text: &str, row: &Row, columns: Range<usize>) -> Vec<(String, usize)> {
-    let mut pieces: Vec<(String, usize)> = Vec::new();
+pub fn pieces(text: &str, row: &Row, columns: Range<usize>, spans: &[Span]) -> Vec<(String, usize, Kind)> {
+    let mut pieces: Vec<(String, usize, Kind)> = Vec::new();
+    let mut spans = spans.iter().peekable();
     let mut chars = text.chars();
     let mut end = None;
     for cell in &row.cells {
@@ -185,6 +215,9 @@ pub fn pieces(text: &str, row: &Row, columns: Range<usize>) -> Vec<(String, usiz
         if cell.column + cell.width <= columns.start || cell.column >= columns.end {
             continue;
         }
+        while spans.next_if(|(range, _)| range.end <= cell.at).is_some() {}
+        let kind = spans.peek().filter(|(range, _)| range.start <= cell.at);
+        let kind = kind.map_or(Kind::Plain, |(_, kind)| *kind);
         if letter.chars().all(char::is_whitespace) {
             // One space may be in a piece, but does not start one.
             if letter == " " && end == Some(cell.column) {
@@ -197,8 +230,10 @@ pub fn pieces(text: &str, row: &Row, columns: Range<usize>) -> Vec<(String, usiz
         }
         let plain = cell.len == 1 && cell.width == 1 && letter.chars().all(|c| c < '\u{530}');
         match pieces.last_mut() {
-            Some((piece, _)) if plain && end == Some(cell.column) => piece.push_str(&letter),
-            _ => pieces.push((letter, cell.column)),
+            Some((piece, _, last)) if plain && *last == kind && end == Some(cell.column) => {
+                piece.push_str(&letter)
+            }
+            _ => pieces.push((letter, cell.column, kind)),
         }
         end = plain.then_some(cell.column + 1);
     }
@@ -229,10 +264,21 @@ mod tests {
     fn letters_of_other_fonts_are_on_their_own() {
         let text = "\tlet é = 🍞ab;";
         let row = &lay_out(text, None, 4)[0];
-        let all = pieces(text, row, 0..99);
-        let all: Vec<_> = all.iter().map(|(t, c)| (t.as_str(), *c)).collect();
-        assert_eq!(all, [("let é = ", 4), ("🍞", 12), ("ab;", 14)]);
-        assert_eq!(pieces(text, row, 14..15), [("a".to_owned(), 14)]);
+        let all = pieces(text, row, 0..99, &[(1..4, Kind::Keyword)]);
+        let all: Vec<_> = all.iter().map(|(t, c, k)| (t.as_str(), *c, *k)).collect();
+        assert_eq!(
+            all,
+            [
+                ("let ", 4, Kind::Keyword),
+                ("é = ", 8, Kind::Plain),
+                ("🍞", 12, Kind::Plain),
+                ("ab;", 14, Kind::Plain)
+            ]
+        );
+        assert_eq!(
+            pieces(text, row, 14..15, &[]),
+            [("a".to_owned(), 14, Kind::Plain)]
+        );
     }
 
     #[test]

@@ -21,6 +21,7 @@ ctrl s
 ok "typing, indent and saving" "$(sed -n 1,3p "$dir/a.rs")" $'fn main() {\nlet more = 2;\n    let bread = "pão 🍞";'
 for _ in 1 2 3 4 5 6; do ctrl z; done; ctrl s
 ok "undo goes back" "$(sed -n 2p "$dir/a.rs")" '    let bread = "pão 🍞";'
+key -k Up; key -k End; shot 9-colours
 ctrl f; key 'bread'; shot 2-find; key -k Escape
 ctrl h; key 'bread'; key -k Escape
 timeout 5 "$bin" "$dir/new.txt"; ok "a second one hands its file over and is done" $? 0
@@ -44,6 +45,10 @@ fi
 python3 -c "print('\n'.join(f'line {n} of a long file' for n in range(1000000)))" > "$dir/big.txt"
 "$bin" "$dir/big.txt"; sleep 1.5; ctrl End; shot 7-big
 awk '/^Pss:/{print "memory with a million lines: " int($2/1024) " MB"}' /proc/$pid/smaps_rollup
+python3 -c "print('\n'.join(f'let value_{n} = \"some words\".len() + {n}; // a remark' for n in range(200000)))" > "$dir/big.rs"
+"$bin" "$dir/big.rs"; sleep 1; ctrl End; sleep 0.5; shot 10-big-code
+awk '/^Pss:/{print "memory with code too: " int($2/1024) " MB"}' /proc/$pid/smaps_rollup
+sleep 1
 a=$(awk '{print $14+$15}' /proc/$pid/stat); sleep 5; b=$(awk '{print $14+$15}' /proc/$pid/stat); echo "at rest for 5 s: $((b - a)) hundredths of a second of processor"
 ok "nothing complained" "$(grep -v "xdg desktop settings" "$dir/err")" ""
 exit $bad
