@@ -7,8 +7,10 @@ export { Theme }
 // Letters next to each other that can be drawn at once.
 export struct Piece { text: string, column: int, kind: int }
 // What is behind some letters: 0 selected, 1 found, 2 the found one, 3 a bracket.
+// 4 is a wrong word, which has a line under it.
 export struct Mark { from: int, width: int, kind: int }
 export struct Line { number: string, current: bool, pieces: [Piece], marks: [Mark] }
+export struct Choice { text: string, keys: string, strong: bool }
 export struct Tab { title: string, changed: bool }
 
 component IconButton inherits Rectangle {
@@ -111,6 +113,8 @@ export component Editor inherits Window {
     in property <bool> numbers: true;
     in property <bool> spaces: true;
     in property <int> tab-width: 4;
+    in property <bool> spelling: true;
+    in property <string> spelling-note;
 
     // 0 is shut, 1 finds, 2 replaces and 3 goes to a line.
     in-out property <int> bar;
@@ -125,6 +129,18 @@ export component Editor inherits Window {
     in property <string> ask;
     in property <string> ask-note;
     in property <[string]> answers;
+
+    // What a right click offers. It is shut if there is nothing.
+    in-out property <[Choice]> menu;
+    property <length> menu-x;
+    property <length> menu-y;
+    callback offer(int, float);
+    callback pick(int);
+    public function open-menu() {
+        root.menu-x = page.x + root.gutter + root.cursor-column * root.letter;
+        root.menu-y = page.y + (max(0, root.cursor-row) + 1) * root.row-height;
+        root.offer(-1, 0);
+    }
 
     property <bool> settings;
     out property <length> letter: ruler.preferred-width / 100;
@@ -328,8 +344,9 @@ export component Editor inherits Window {
                     for mark in line.marks: Rectangle {
                         x: mark.from * root.letter;
                         width: mark.width * root.letter;
-                        height: 100%;
-                        background: mark.kind == 0 ? Theme.accent.with-alpha(30%) : mark.kind == 3 ? Theme.accent.with-alpha(45%) : mark.kind == 1 ? Theme.amber.with-alpha(25%) : Theme.amber.with-alpha(55%);
+                        y: mark.kind == 4 ? parent.height - 2 * self.height : 0px;
+                        height: mark.kind == 4 ? Theme.border-focus : parent.height;
+                        background: mark.kind == 4 ? Theme.red : mark.kind == 0 ? Theme.accent.with-alpha(30%) : mark.kind == 3 ? Theme.accent.with-alpha(45%) : mark.kind == 1 ? Theme.amber.with-alpha(25%) : Theme.amber.with-alpha(55%);
                     }
                     for piece in line.pieces: Text {
                         x: piece.column * root.letter;
@@ -376,6 +393,17 @@ export component Editor inherits Window {
                 property <length> last-y;
                 property <length> last-x;
                 mouse-cursor: self.mouse-x < root.gutter ? default : text;
+                function menu() {
+                    root.menu-x = page.x + self.mouse-x;
+                    root.menu-y = page.y + self.mouse-y;
+                    root.offer(floor((self.mouse-y + root.shift) / root.row-height), (self.mouse-x - root.gutter) / root.letter);
+                }
+                // A finger that stays where it is.
+                Timer {
+                    interval: 500ms;
+                    running: touch.pressed && touch.finger && !touch.slid;
+                    triggered => { touch.slid = true; touch.menu(); }
+                }
                 function tell(what: int, extend: bool) {
                     root.point(what, floor((self.mouse-y + root.shift) / root.row-height), (self.mouse-x - root.gutter) / root.letter, extend);
                 }
@@ -387,6 +415,7 @@ export component Editor inherits Window {
                         self.last-y = self.mouse-y;
                         catcher.focus();
                         if (!self.finger && event.button == PointerEventButton.left) { self.tell(0, event.modifiers.shift); }
+                        if (!self.finger && event.button == PointerEventButton.right) { self.menu(); }
                         if (event.button == PointerEventButton.middle) { self.tell(0, false); root.command("paste-selected"); }
                     } else if (event.kind == PointerEventKind.up) {
                         // A finger that did not move is a click.
@@ -464,6 +493,8 @@ export component Editor inherits Window {
                 changed on => { if (self.on != root.numbers) { root.set("numbers", self.on ? 1 : 0); } } }
             spacing := Toggle { text: "Tab types spaces"; note: "Files with tabs keep the ones they have"; on: root.spaces;
                 changed on => { if (self.on != root.spaces) { root.set("spaces", self.on ? 1 : 0); } } }
+            checking := Toggle { text: "Check spelling"; note: root.spelling-note; on: root.spelling;
+                changed on => { if (self.on != root.spelling) { root.set("spelling", self.on ? 1 : 0); } } }
             HorizontalLayout {
                 spacing: Theme.space-base;
                 Words { text: "Width of a tab"; horizontal-stretch: 1; }
@@ -475,6 +506,55 @@ export component Editor inherits Window {
                 Button { text: "−"; clicked => { root.command("smaller"); } }
                 Words { text: Theme.text-editor / 1px; min-width: Theme.space-gutter; horizontal-alignment: center; }
                 Button { text: "+"; clicked => { root.command("larger"); } }
+            }
+        }
+    }
+
+    if root.menu.length > 0: TouchArea {
+        property <int> over: 0;
+        pointer-event(event) => { if (event.kind == PointerEventKind.down) { root.pick(-1); } }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow) { over = over == 0 ? root.menu.length - 1 : over - 1; }
+                else if (event.text == Key.DownArrow) { over = over == root.menu.length - 1 ? 0 : over + 1; }
+                else if (event.text == Key.Return || event.text == " ") { root.pick(over); }
+                else if (event.text == Key.Escape) { root.pick(-1); }
+                return accept;
+            }
+        }
+        Rectangle {
+            x: clamp(root.menu-x, Theme.space-tight, root.width - self.width - Theme.space-tight);
+            y: clamp(root.menu-y, Theme.space-tight, root.height - self.height - Theme.space-tight);
+            width: 240px;
+            height: offers.preferred-height;
+            border-radius: Theme.radius-card;
+            background: Theme.raise;
+            border-width: Theme.border-thin;
+            border-color: Theme.line-rest;
+            TouchArea { }
+            offers := VerticalLayout {
+                padding: Theme.space-tight;
+                for choice[n] in root.menu: Rectangle {
+                    height: Theme.size-button;
+                    border-radius: Theme.radius-control;
+                    background: n == over ? Theme.raise2 : transparent;
+                    accessible-role: button;
+                    accessible-label: choice.text;
+                    accessible-action-default => { root.pick(n); }
+                    HorizontalLayout {
+                        padding-left: Theme.space-wider;
+                        padding-right: Theme.space-wider;
+                        spacing: Theme.space-wider;
+                        Words { text: choice.text; color: choice.strong ? Theme.accent : Theme.fg; horizontal-stretch: 1; min-width: 0; wrap: no-wrap; overflow: elide; }
+                        Note { text: choice.keys; wrap: no-wrap; }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        changed has-hover => { if (self.has-hover) { over = n; } }
+                        clicked => { root.pick(n); }
+                    }
+                }
             }
         }
     }

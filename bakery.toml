@@ -1,0 +1,11 @@
+name = "breadedit"
+description = "The text editor for Bread OS"
+binaries = ["breadedit"]
+system_deps = ["fontconfig", "wl-clipboard", "xdg-desktop-portal"]
+optional_system_deps = ["hunspell-en_us"]
+bread_deps = []
+license_file = "LICENSE"
+desktop_file = "breadedit.desktop"
+
+[install]
+post_install = []

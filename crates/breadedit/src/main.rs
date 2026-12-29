@@ -16,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use breadedit_engine::{Encoding, Find, Problem, Stamp, find_all, replacements};
+use breadedit_engine::{
+    Colours, Encoding, Find, Problem, Spelling, Stamp, dictionary, find_all, replacements,
+};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
 use doc::{Doc, marked, pieces};
@@ -44,6 +46,13 @@ enum Ask {
     Quit,
 }
 
+/// What a line of the menu does.
+enum Does {
+    Change(Range<usize>, String),
+    Learn(String),
+    Command(&'static str),
+}
+
 struct App {
     kept: Kept,
     settings: Settings,
@@ -65,6 +74,8 @@ struct App {
     timer: Timer,
     /// Asks again for colours that took too long.
     colouring: Timer,
+    spelling: Option<Spelling>,
+    menu: Vec<Does>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -269,6 +280,7 @@ fn draw(window: &Editor, app: &Shared) {
     window.set_wrap(settings.wrap);
     window.set_numbers(settings.numbers);
     window.set_spaces(settings.spaces);
+    window.set_spelling(settings.spelling);
     window.set_tab_width(settings.tab as i32);
     window.set_tabs(model(
         app.docs
@@ -313,6 +325,9 @@ fn draw(window: &Editor, app: &Shared) {
     } else {
         app.colouring.stop();
     }
+    let prose = doc.colours.as_ref().is_none_or(Colours::is_prose);
+    let spelling = app.spelling.as_ref();
+    let mut wrong: (usize, Vec<Range<usize>>) = (usize::MAX, Vec::new());
     let seen = view.left..if view.wrap {
         usize::MAX
     } else {
@@ -346,6 +361,20 @@ fn draw(window: &Editor, app: &Shared) {
             // The start of the next row is the end of this one too.
             if (from..to).contains(&place) {
                 mark(&(place..place + 1), 3);
+            }
+        }
+        if let Some(spelling) = spelling {
+            if wrong.0 != row.spot.line {
+                let text = rope.line(row.spot.line).to_string();
+                let spans = spans.get(row.spot.line - first).map(|s| s.as_slice());
+                wrong = (row.spot.line, spelling.wrong(&text, spans, prose));
+            }
+            for word in &wrong.1 {
+                let word = start + word.start..start + word.end;
+                // It may not be finished yet.
+                if word.end != selection.head && word.start <= to && word.end > from {
+                    mark(&word, 4);
+                }
             }
         }
         if which.is_none() {
@@ -811,6 +840,7 @@ fn set(window: &Editor, app: &Shared, name: &str, to: i32) {
             "wrap" => settings.wrap = to != 0,
             "numbers" => settings.numbers = to != 0,
             "spaces" => settings.spaces = to != 0,
+            "spelling" => settings.spelling = to != 0,
             "tab" => settings.tab = to.clamp(1, 16) as usize,
             _ => settings.size = to.clamp(8, 48) as u32,
         }
@@ -819,7 +849,164 @@ fn set(window: &Editor, app: &Shared, name: &str, to: i32) {
     if let Err(why) = done {
         say(window, format!("The settings are not kept: {why}"));
     }
+    if name == "spelling" {
+        app.borrow_mut().spelling = None;
+        load_spelling(window, app);
+    }
     draw(window, app);
+}
+
+/// Reading the dictionary takes a moment, so it comes later.
+fn load_spelling(window: &Editor, app: &Shared) {
+    let dictionary = dictionary();
+    let note = match &dictionary {
+        Some(path) => format!(
+            "With the dictionary {}",
+            path.file_name().unwrap_or_default().display()
+        ),
+        None => "Install a dictionary first, such as hunspell-en_us".into(),
+    };
+    window.set_spelling_note(note.into());
+    let Some(dictionary) = dictionary.filter(|_| app.borrow().settings.spelling) else {
+        return;
+    };
+    let (weak, own) = (window.as_weak(), app.borrow().kept.words());
+    std::thread::spawn(move || {
+        let done = Spelling::open(&dictionary, own);
+        let _ = weak.upgrade_in_event_loop(move |window| {
+            with_app(|app| {
+                if !app.borrow().settings.spelling {
+                    return;
+                }
+                match done {
+                    Ok(spelling) => app.borrow_mut().spelling = Some(spelling),
+                    Err(why) => {
+                        window.set_spelling_note(format!("The dictionary cannot be read: {why}").into())
+                    }
+                }
+                draw(&window, app);
+            });
+        });
+    });
+}
+
+/// Fill the menu for a place in the text, or for the cursor if `row` is less
+/// than nothing.
+fn offer(window: &Editor, app: &Shared, row: i32, column: f32) {
+    let choices = {
+        let mut app = app.borrow_mut();
+        let app = &mut *app;
+        let doc = &mut app.docs[app.current];
+        if row >= 0 {
+            let place = doc.view.under(doc.text.rope(), row as isize, column.max(0.0));
+            let range = doc.text.selection().range();
+            if range.is_empty() || !range.contains(&place) {
+                doc.text.select(place, place);
+            }
+        }
+        let mut all: Vec<(Does, String, &str)> = Vec::new();
+        let selection = doc.text.selection();
+        if let Some(spelling) = &app.spelling {
+            let line = doc.text.rope().char_to_line(selection.head);
+            let start = doc.text.rope().line_to_char(line);
+            let text = doc.text.rope().line(line).to_string();
+            let prose = doc.colours.as_ref().is_none_or(Colours::is_prose);
+            let spans = doc.spans(line..line + 1, COLOURS).0;
+            let wrong = spelling.wrong(&text, spans.first().map(|s| s.as_slice()), prose);
+            let at = selection.head - start;
+            if let Some(word) = wrong.into_iter().find(|w| w.start <= at && at <= w.end) {
+                let range = start + word.start..start + word.end;
+                let word = doc.text.rope().slice(range.clone()).to_string();
+                for new in spelling.suggest(&word) {
+                    all.push((Does::Change(range.clone(), new.clone()), new, ""));
+                }
+                all.push((
+                    Does::Learn(word.clone()),
+                    format!("Add \"{word}\" to the dictionary"),
+                    "",
+                ));
+            }
+        }
+        let mut add = |does, text: &str, keys| all.push((Does::Command(does), text.into(), keys));
+        if doc.text.can_undo() {
+            add("undo", "Undo", "Ctrl+Z");
+        }
+        if doc.text.can_redo() {
+            add("redo", "Redo", "Ctrl+Shift+Z");
+        }
+        if !selection.is_empty() {
+            add("cut", "Cut", "Ctrl+X");
+            add("copy", "Copy", "Ctrl+C");
+        }
+        add("paste", "Paste", "Ctrl+V");
+        add("select-all", "Select all", "Ctrl+A");
+        add("save-as", "Save as…", "Ctrl+Shift+S");
+        let choices = all.iter().map(|(does, text, keys)| Choice {
+            text: text.into(),
+            keys: (*keys).into(),
+            strong: matches!(does, Does::Change(..)),
+        });
+        let choices = choices.collect();
+        app.menu = all.into_iter().map(|(does, ..)| does).collect();
+        choices
+    };
+    draw(window, app);
+    window.set_menu(model(choices));
+}
+
+fn pick(window: &Editor, app: &Shared, n: i32) {
+    window.set_menu(model(Vec::new()));
+    window.invoke_begin();
+    let mut menu = std::mem::take(&mut app.borrow_mut().menu);
+    if n < 0 || n as usize >= menu.len() {
+        return;
+    }
+    match menu.swap_remove(n as usize) {
+        Does::Change(range, new) => {
+            {
+                let mut app = app.borrow_mut();
+                let text = &mut app.doc().text;
+                let end = range.start + new.chars().count();
+                text.replace(&[(range, new)]);
+                text.select(end, end);
+            }
+            changed(window, app);
+        }
+        Does::Learn(word) => {
+            let done = app.borrow_mut().spelling.as_mut().map(|s| s.learn(&word));
+            if let Some(Err(why)) = done {
+                say(window, format!("The word is not kept: {why}"));
+            }
+            draw(window, app);
+        }
+        Does::Command(what) => command(window, app, what),
+    }
+}
+
+/// Change the text in a way that has a name.
+fn edit(window: &Editor, app: &Shared, what: &str) {
+    let pasted = if what == "paste" {
+        window.invoke_pasted().replace("\r\n", "\n")
+    } else {
+        String::new()
+    };
+    match what {
+        "cut" | "copy" => keys::copy(window, app, what == "cut"),
+        _ => {
+            let mut app = app.borrow_mut();
+            let text = &mut app.doc().text;
+            match what {
+                "undo" => drop(text.undo()),
+                "redo" => drop(text.redo()),
+                "paste" => text.paste(&pasted),
+                _ => text.select(0, text.len()),
+            }
+        }
+    }
+    if what != "copy" && what != "select-all" {
+        app.borrow_mut().doc().reveal();
+    }
+    changed(window, app);
 }
 
 fn command(window: &Editor, app: &Shared, what: &str) {
@@ -851,6 +1038,7 @@ fn command(window: &Editor, app: &Shared, what: &str) {
             app.borrow_mut().doc().text.paste(&text);
             changed(window, app);
         }
+        "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" => edit(window, app, what),
         "find" | "replace" => {
             let text = {
                 let mut app = app.borrow_mut();
@@ -897,6 +1085,10 @@ fn connect(window: &Editor, app: &Shared) {
     on!(on_point, |window, app, what, row, column, extend| {
         pointer(window, app, what, row, column, extend)
     });
+    on!(on_offer, |window, app, row, column| offer(
+        window, app, row, column
+    ));
+    on!(on_pick, |window, app, n| pick(window, app, n));
     on!(on_wheel, |window, app, x, y| {
         app.borrow_mut().doc().wheel(x, y);
         draw(window, app);
@@ -1001,6 +1193,8 @@ fn run(paths: &[PathBuf]) -> Result<(), String> {
         grab: 0..0,
         timer: Timer::default(),
         colouring: Timer::default(),
+        spelling: None,
+        menu: Vec::new(),
     }));
     if let Err(why) = app.borrow_mut().restore() {
         say(
@@ -1014,6 +1208,7 @@ fn run(paths: &[PathBuf]) -> Result<(), String> {
     APP.set(Some(app.clone()));
     connect(&window, &app);
     let _look = look::follow(&window);
+    load_spelling(&window, &app);
     open_all(&window, &app, paths);
     app.borrow_mut().doc().reveal();
     let weak = window.as_weak();

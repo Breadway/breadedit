@@ -168,6 +168,14 @@ impl Colours {
         })
     }
 
+    /// Whether it is written for people and only marked up.
+    pub fn is_prose(&self) -> bool {
+        matches!(
+            self.name(),
+            "Markdown" | "reStructuredText" | "AsciiDoc (Asciidoctor)" | "Org" | "LaTeX"
+        )
+    }
+
     pub fn name(&self) -> &str {
         &self.language.name
     }
