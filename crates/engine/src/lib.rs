@@ -1,0 +1,11 @@
+//! The text behind breadedit: changing it, finding in it, and never losing it.
+
+mod drafts;
+mod file;
+mod find;
+mod text;
+
+pub use drafts::{Draft, Drafts};
+pub use file::{Encoding, Ending, Format, Loaded, Problem, Stamp, load, save};
+pub use find::{Find, find_all, replacements};
+pub use text::{Selection, Text};
