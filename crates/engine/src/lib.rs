@@ -3,6 +3,7 @@
 mod drafts;
 mod file;
 mod find;
+mod moves;
 mod text;
 mod view;
 

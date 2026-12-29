@@ -60,6 +60,20 @@ impl Drafts {
         }
     }
 
+    /// A number that no draft has, not even one that cannot be read.
+    pub fn next(&self) -> io::Result<u64> {
+        let mut next = 1;
+        for entry in fs::read_dir(&self.folder)? {
+            let path = entry?.path();
+            let id = path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.parse::<u64>().ok());
+            next = next.max(id.map_or(0, |id| id.saturating_add(1)));
+        }
+        Ok(next)
+    }
+
     /// Everything that was left. One that cannot be read stays where it is.
     pub fn all(&self) -> io::Result<Vec<(u64, Draft)>> {
         let mut found = Vec::new();

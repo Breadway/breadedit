@@ -125,6 +125,19 @@ impl Text {
         self.undo.last().map_or(0, |step| step.id)
     }
 
+    /// Another number whenever the text is another one.
+    pub fn version(&self) -> u64 {
+        self.state()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub fn is_changed(&self) -> bool {
         self.saved != Some(self.state())
     }

@@ -210,6 +210,7 @@ fn drafts_come_back_and_are_private() {
     assert_eq!(found, [(1, draft("one more")), (2, draft("two"))]);
     let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
     assert_eq!((mode(&place), mode(&place.join("1.json"))), (0o700, 0o600));
+    assert_eq!(drafts.next().unwrap(), 4);
     drafts.forget(1).unwrap();
     drafts.forget(1).unwrap();
     assert_eq!(drafts.all().unwrap().len(), 1);

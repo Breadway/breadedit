@@ -33,7 +33,7 @@ impl Row {
         self.cells.last().map_or(0, |c| c.column + c.width)
     }
 
-    fn column_of(&self, at: usize) -> usize {
+    pub fn column_of(&self, at: usize) -> usize {
         let cell = self.cells.iter().find(|c| at < c.at + c.len);
         cell.map_or(self.width(), |c| c.column)
     }
