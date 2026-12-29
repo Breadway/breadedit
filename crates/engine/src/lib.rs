@@ -4,8 +4,10 @@ mod drafts;
 mod file;
 mod find;
 mod text;
+mod view;
 
 pub use drafts::{Draft, Drafts};
 pub use file::{Encoding, Ending, Format, Loaded, Problem, Stamp, load, save};
 pub use find::{Find, find_all, replacements};
 pub use text::{Selection, Text};
+pub use view::{Cell, Row, Shown, Spot, View, lay_out};
