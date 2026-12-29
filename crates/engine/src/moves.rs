@@ -94,6 +94,32 @@ impl Text {
         self.skip(self.line_at(place).start, Kind::Space)
     }
 
+    /// The bracket at the cursor and the one that belongs to it.
+    pub fn brackets(&self) -> Option<(usize, usize)> {
+        /// Farther away than this nobody sees both.
+        const FAR: usize = 20_000;
+        let head = self.selection().head;
+        let pair = |place: usize| {
+            let own = self.rope().get_char(place)?;
+            let at = "([{)]}".find(own)?;
+            let other = "([{)]}".chars().nth((at + 3) % 6)?;
+            let mut deep = 0;
+            let mut ends = |c: char| {
+                deep += i32::from(c == own) - i32::from(c == other);
+                deep == 0
+            };
+            let far = if at < 3 {
+                let mut on = self.rope().chars_at(place).take(FAR);
+                place + on.position(&mut ends)?
+            } else {
+                let mut back = self.rope().chars_at(place + 1);
+                place - std::iter::from_fn(|| back.prev()).take(FAR).position(&mut ends)?
+            };
+            Some((place, far))
+        };
+        pair(head).or_else(|| pair(head.checked_sub(1)?))
+    }
+
     /// Erase back to the start of a word, or on to the end of one.
     pub fn erase_word(&mut self, back: bool) {
         let selection = self.selection();
@@ -298,6 +324,18 @@ mod tests {
             (all.rope().to_string().as_str(), all.selection().head),
             ("one\none\ntwo\ntwo", 13)
         );
+    }
+
+    #[test]
+    fn brackets_find_each_other() {
+        let at = |place| text("a(b[c]{(}) d)", place, place).brackets();
+        assert_eq!(
+            [at(1), at(3), at(5), at(12)],
+            [Some((1, 12)), Some((3, 5)), Some((5, 3)), Some((12, 1))]
+        );
+        // Right behind one counts too, and one alone has no other.
+        assert_eq!([at(13), at(0)], [Some((12, 1)), None]);
+        assert_eq!(text("((", 0, 0).brackets(), None);
     }
 
     #[test]

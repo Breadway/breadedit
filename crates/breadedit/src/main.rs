@@ -30,6 +30,8 @@ Opens the files, or what was open the last time.";
 
 /// No more than this is lost if the power goes.
 const DRAFT: Duration = Duration::from_secs(1);
+/// Drawing waits no longer than this for the colours of code.
+const COLOURS: Duration = Duration::from_millis(8);
 /// Clicks this near to each other count as one.
 const CLICKS: Duration = Duration::from_millis(400);
 
@@ -61,6 +63,8 @@ struct App {
     /// What the click selected, which dragging adds to.
     grab: Range<usize>,
     timer: Timer,
+    /// Asks again for colours that took too long.
+    colouring: Timer,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -294,6 +298,21 @@ fn draw(window: &Editor, app: &Shared) {
     let mut more = view.clone();
     more.rows += 2;
     let shown = more.shown(rope);
+    let first = shown.first().map_or(0, |s| s.spot.line);
+    let end = shown.last().map_or(0, |s| s.spot.line + 1);
+    let brackets = doc.text.brackets().filter(|_| selection.is_empty());
+    let (spans, certain) = doc.spans(first..end, COLOURS);
+    let (view, rope) = (&doc.view, doc.text.rope());
+    if !certain {
+        let weak = window.as_weak();
+        app.colouring.start(TimerMode::Repeated, COLOURS, move || {
+            if let Some(window) = weak.upgrade() {
+                with_app(|app| read_on(&window, app, first));
+            }
+        });
+    } else {
+        app.colouring.stop();
+    }
     let seen = view.left..if view.wrap {
         usize::MAX
     } else {
@@ -323,6 +342,12 @@ fn draw(window: &Editor, app: &Shared) {
         {
             mark(find, if Some(n) == which { 2 } else { 1 });
         }
+        for place in brackets.iter().flat_map(|(a, b)| [*a, *b]) {
+            // The start of the next row is the end of this one too.
+            if (from..to).contains(&place) {
+                mark(&(place..place + 1), 3);
+            }
+        }
         if which.is_none() {
             mark(&selection.range(), 0);
         }
@@ -335,13 +360,19 @@ fn draw(window: &Editor, app: &Shared) {
             .into(),
             current: row.spot.line == cursor.line && selection.is_empty(),
             pieces: model(
-                pieces(&row.text, &row.row, seen.clone())
-                    .into_iter()
-                    .map(|(text, column)| Piece {
-                        text: text.into(),
-                        column: column as i32 - view.left as i32,
-                    })
-                    .collect(),
+                pieces(
+                    &row.text,
+                    &row.row,
+                    seen.clone(),
+                    spans.get(row.spot.line - first).map_or(&[], |s| s),
+                )
+                .into_iter()
+                .map(|(text, column, kind)| Piece {
+                    kind: kind as i32,
+                    text: text.into(),
+                    column: column as i32 - view.left as i32,
+                })
+                .collect(),
             ),
             marks: model(marks),
         }
@@ -381,6 +412,19 @@ fn draw(window: &Editor, app: &Shared) {
         about = format!("{} selected  ·  {about}", selection.range().len());
     }
     window.set_about(about.into());
+}
+
+/// Read a little more of the code, and draw once it is enough.
+fn read_on(window: &Editor, app: &Shared, line: usize) {
+    let done = {
+        let mut app = app.borrow_mut();
+        let doc = app.doc();
+        let rope = doc.text.rope();
+        doc.colours.as_mut().is_none_or(|c| c.go_on(rope, line, COLOURS))
+    };
+    if done {
+        draw(window, app);
+    }
 }
 
 /// After the text may have changed.
@@ -956,6 +1000,7 @@ fn run(paths: &[PathBuf]) -> Result<(), String> {
         click: (0, Instant::now(), 0),
         grab: 0..0,
         timer: Timer::default(),
+        colouring: Timer::default(),
     }));
     if let Err(why) = app.borrow_mut().restore() {
         say(

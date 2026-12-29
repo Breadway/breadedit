@@ -103,6 +103,13 @@ export global Theme {
     in-out property <int> glyphs: 0;
     pure callback glyph(string, int) -> string;
 
+    // The parts of code, in the order of the engine's `Kind`.
+    public pure function code(kind: int) -> color {
+        return kind == 1 ? mute : kind == 2 ? green : kind == 3 ? amber
+            : kind == 4 ? pink : kind == 5 ? blue : kind == 6 ? teal
+            : kind == 7 ? accent : fg;
+    }
+
     // The names breadd's widgets use for colours.
     public pure function named(name: string) -> color {
         return name == "dim" ? mute : name == "accent" ? accent : name == "red" ? red
