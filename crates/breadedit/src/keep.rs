@@ -22,6 +22,7 @@ pub struct Settings {
     pub spaces: bool,
     pub tab: usize,
     pub size: u32,
+    pub spelling: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +33,7 @@ impl Default for Settings {
             spaces: true,
             tab: 4,
             size: 14,
+            spelling: true,
         }
     }
 }
@@ -135,6 +137,11 @@ impl Kept {
             thread: Some(thread),
             _lock: lock,
         }))
+    }
+
+    /// The words that the user added to the dictionary.
+    pub fn words(&self) -> PathBuf {
+        self.settings.with_file_name("words.txt")
     }
 
     pub fn settings(&self) -> Settings {

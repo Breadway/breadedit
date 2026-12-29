@@ -36,7 +36,7 @@ pub fn selected() -> String {
         .replace("\r\n", "\n")
 }
 
-fn copy(window: &Editor, app: &Shared, cut: bool) {
+pub fn copy(window: &Editor, app: &Shared, cut: bool) {
     let text = {
         let mut app = app.borrow_mut();
         let text = &mut app.doc().text;
@@ -107,6 +107,10 @@ pub fn press(window: &Editor, app: &Shared, key: &str, control: bool, shift: boo
         }
     }
     let shared = app;
+    if is(Key::Menu) || shift && is(Key::F10) {
+        window.invoke_open_menu();
+        return true;
+    }
     let known = {
         let mut app = shared.borrow_mut();
         let many = app.docs.len();
