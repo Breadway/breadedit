@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+GenericName=Text Editor
+Comment=Write and change text files
+Exec=breadedit %F
+Icon=breadedit
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=text;editor;notes;code;write;
+MimeType=text/plain;text/markdown;application/x-shellscript;application/json;application/toml;text/x-readme;
+StartupNotify=true
+StartupWMClass=breadedit
