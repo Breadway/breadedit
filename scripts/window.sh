@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Uses the window the way a person would, with made-up files. Run it inside a
+# private session, such as Knead's scripts/hidden.sh. Pictures go to $SHOTS.
+set -u
+bin=${BREADEDIT:-$(dirname "$0")/../target/release/breadedit}
+dir=$(mktemp -d); export HOME=$dir XDG_CONFIG_HOME=$dir/c XDG_STATE_HOME=$dir/s XDG_CACHE_HOME=$dir/k
+bad=0; pid=
+trap 'kill -9 $pid 2>/dev/null; rm -rf "$dir"' EXIT
+ok() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "NOT ok: $1"; printf '  got:    %q\n  wanted: %q\n' "$2" "$3"; bad=1; fi; }
+key() { wtype "$@"; sleep 0.25; }
+# The key itself has to be pressed too, or Slint does not know of it.
+ctrl() { key -M ctrl -P Control_L -k "$1" -p Control_L -m ctrl; }
+shot() { [ -z "${SHOTS:-}" ] || env XDG_RUNTIME_DIR=${OUTER_RUNTIME:-$XDG_RUNTIME_DIR} WAYLAND_DISPLAY=${OUTER_DISPLAY:-$WAYLAND_DISPLAY} grim "$SHOTS/$1.png"; }
+start() { "$bin" "$@" 2>>"$dir/err" & pid=$!; sleep 2; }
+
+printf 'fn main() {\n    let bread = "pão 🍞";\n    println!("{bread}");\n}\n' > "$dir/a.rs"
+start "$dir/a.rs"
+shot 1-open
+key -k End; key -k Return; key 'let more = 2;'
+ctrl s
+ok "typing, indent and saving" "$(sed -n 1,3p "$dir/a.rs")" $'fn main() {\nlet more = 2;\n    let bread = "pão 🍞";'
+for _ in 1 2 3 4 5 6; do ctrl z; done; ctrl s
+ok "undo goes back" "$(sed -n 2p "$dir/a.rs")" '    let bread = "pão 🍞";'
+ctrl f; key 'bread'; shot 2-find; key -k Escape
+ctrl h; key 'bread'; key -k Escape
+timeout 5 "$bin" "$dir/new.txt"; ok "a second one hands its file over and is done" $? 0
+key 'Not saved yet'; sleep 1.6; shot 3-tabs
+kill -9 $pid; wait $pid 2>/dev/null
+ok "the file is not touched by a crash" "$(test -e "$dir/new.txt" && echo there)" ""
+start; shot 4-back
+ctrl s
+ok "unsaved text is back after a crash" "$(cat "$dir/new.txt" 2>/dev/null)" "Not saved yet"
+echo "theirs" > "$dir/new.txt"
+key ' mine'; ctrl s; shot 5-changed
+ok "what another program wrote stays" "$(cat "$dir/new.txt")" "theirs"
+key -k Escape
+ctrl a; ctrl c; ctrl n; ctrl v; ctrl v; sleep 1.5
+ok "copy and paste" "$(cat "$dir"/s/breadedit/drafts/*.json | grep -c 'Not saved yet mineNot saved yet mine')" 1
+ctrl comma; shot 6-settings; ctrl comma
+if command -v kitty >/dev/null; then
+    for _ in 1 2 3; do kitty --config NONE sh -c 'sleep 60' 2>/dev/null & sleep 1; done
+    shot 8-narrow; pkill -P $$ kitty; sleep 1
+fi
+python3 -c "print('\n'.join(f'line {n} of a long file' for n in range(1000000)))" > "$dir/big.txt"
+"$bin" "$dir/big.txt"; sleep 1.5; ctrl End; shot 7-big
+awk '/^Pss:/{print "memory with a million lines: " int($2/1024) " MB"}' /proc/$pid/smaps_rollup
+a=$(awk '{print $14+$15}' /proc/$pid/stat); sleep 5; b=$(awk '{print $14+$15}' /proc/$pid/stat); echo "at rest for 5 s: $((b - a)) hundredths of a second of processor"
+ok "nothing complained" "$(grep -v "xdg desktop settings" "$dir/err")" ""
+exit $bad

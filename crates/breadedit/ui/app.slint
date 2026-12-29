@@ -1,0 +1,527 @@
+import { Palette } from "std-widgets.slint";
+import { Button, Glyph, Label, Note, Ring, Toggle, Words } from "parts.slint";
+import { Theme } from "theme.slint";
+
+export { Theme }
+
+// Letters next to each other that can be drawn at once.
+export struct Piece { text: string, column: int }
+// What is behind some letters: 0 selected, 1 found, 2 the found one.
+export struct Mark { from: int, width: int, kind: int }
+export struct Line { number: string, current: bool, pieces: [Piece], marks: [Mark] }
+export struct Tab { title: string, changed: bool }
+
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <length> size: Theme.size-button;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: Theme.radius-control;
+    background: press.has-hover || on ? Theme.raise2 : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Glyph { name: root.icon; tint: root.on ? Theme.accent : Theme.fg; }
+    press := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    keys := FocusScope {
+        width: 0;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Ring { shown: keys.has-focus; corner: root.border-radius; around-width: root.width; around-height: root.height; }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    callback edited;
+    callback accepted(bool);
+    callback escaped;
+    public function take-focus() { input.focus(); input.select-all(); }
+    height: Theme.size-button;
+    horizontal-stretch: 1;
+    min-width: 120px;
+    border-radius: Theme.radius-control;
+    background: Theme.bg;
+    border-width: input.has-focus ? Theme.border-thin : Theme.border-none;
+    border-color: Theme.accent;
+    view := Rectangle {
+        x: Theme.space-large;
+        width: parent.width - 2 * Theme.space-large;
+        clip: true;
+        input := TextInput {
+            property <length> shift;
+            x: min(0px, max(shift, parent.width - self.width));
+            width: max(parent.width, self.preferred-width + Theme.space-tight);
+            height: 100%;
+            single-line: true;
+            vertical-alignment: center;
+            color: Theme.fg;
+            font-family: Theme.font;
+            font-size: Theme.text-body;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on;
+            text-cursor-width: Theme.text-cursor;
+            accessible-label: root.placeholder;
+            edited => { root.edited(); }
+            key-pressed(event) => {
+                if (event.text == Key.Return) { root.accepted(event.modifiers.shift); return accept; }
+                if (event.text == Key.Escape) { root.escaped(); return accept; }
+                return reject;
+            }
+            cursor-position-changed(at) => {
+                if (at.x + self.x < 0) { self.shift = -at.x; }
+                else if (at.x + self.x > view.width - Theme.space-tight) { self.shift = view.width - Theme.space-tight - at.x; }
+            }
+        }
+    }
+    if input.text == "": Words {
+        x: Theme.space-large;
+        width: parent.width - 2 * self.x;
+        text: root.placeholder;
+        color: Theme.mute;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+}
+
+export component Editor inherits Window {
+    in property <[Tab]> tabs;
+    in property <int> current;
+    in property <[Line]> lines;
+    in property <int> digits: 1;
+    in property <int> cursor-row: -1;
+    in property <int> cursor-column;
+    // How far the first row is over the top.
+    in property <length> shift;
+    in property <float> bar-from;
+    in property <float> bar-size: 1;
+    in property <string> status;
+    in property <string> about;
+    in property <string> message;
+    in property <bool> empty;
+
+    in property <bool> wrap: true;
+    in property <bool> numbers: true;
+    in property <bool> spaces: true;
+    in property <int> tab-width: 4;
+
+    // 0 is shut, 1 finds, 2 replaces and 3 goes to a line.
+    in-out property <int> bar;
+    in property <string> found;
+    in-out property <string> what <=> find-field.text;
+    in-out property <string> with <=> with-field.text;
+    in-out property <bool> same-case;
+    in-out property <bool> whole-words;
+    in-out property <bool> pattern;
+
+    // A question over everything.
+    in property <string> ask;
+    in property <string> ask-note;
+    in property <[string]> answers;
+
+    property <bool> settings;
+    out property <length> letter: ruler.preferred-width / 100;
+    out property <length> row-height: round(Theme.text-editor / 1px * 1.55) * 1px;
+    property <length> gutter: numbers ? (max(2, digits) + 1) * letter + Theme.space-section : Theme.space-section;
+    out property <int> columns: max(1, floor((page.width - gutter - Theme.space-section) / letter));
+    out property <int> rows: max(1, floor(page.height / row-height));
+    out property <bool> active: catcher.has-focus;
+
+    callback laid-out;
+    callback typed(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback point(int, int, float, bool);
+    callback wheel(float, float);
+    callback drag-bar(float);
+    callback command(string);
+    callback choose(int);
+    callback shut(int);
+    callback find(int);
+    callback find-changed;
+    callback replace(bool);
+    callback go-to(string);
+    callback set(string, int);
+    callback answer(int);
+    callback came-back;
+
+    title: (tabs.length > 0 ? (tabs[current].changed ? "• " : "") + tabs[current].title + " - " : "") + "Text Editor";
+    icon: @image-url("../../../data/breadedit.svg");
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    min-width: 360px;
+    min-height: 240px;
+    preferred-width: 900px;
+    preferred-height: 680px;
+
+    changed columns => { root.laid-out(); }
+    changed rows => { root.laid-out(); }
+    changed active => { if (root.active) { root.came-back(); } }
+
+    public function begin() { catcher.focus(); }
+    public function open-bar(n: int) {
+        root.settings = false;
+        root.bar = n;
+        if (n == 3) { line-field.text = ""; line-field.take-focus(); }
+        else if (n != 0) { find-field.take-focus(); root.find-changed(); }
+        else { root.find-changed(); catcher.focus(); }
+    }
+    public function open-settings() { root.bar = 0; root.settings = !root.settings; }
+    public function copy(text: string) { board.text = text; board.select-all(); board.copy(); board.text = ""; }
+    public function pasted() -> string { board.text = ""; board.paste(); return board.text; }
+    public function match-tone() {
+        Palette.color-scheme = Theme.day ? ColorScheme.light : ColorScheme.dark;
+    }
+
+    // Tells how wide a letter is.
+    ruler := Text {
+        visible: false;
+        text: "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+        font-family: Theme.mono;
+        font-size: Theme.text-editor;
+    }
+    // The way to the clipboard.
+    board := TextInput { visible: false; width: 1px; height: 1px; single-line: false; }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: Theme.space-snug;
+            spacing: Theme.space-tight;
+            IconButton { icon: "folder"; label: "Open"; clicked => { root.command("open"); } }
+            strip := Flickable {
+                horizontal-stretch: 1;
+                height: Theme.size-button;
+                content-width: tabs-row.preferred-width;
+                content-height: self.height;
+                tabs-row := HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.space-tight;
+                    for tab[n] in root.tabs: Rectangle {
+                        width: min(220px, name.preferred-width + Theme.space-wider + Theme.space-tight + Theme.size-button-small);
+                        height: Theme.size-button;
+                        border-radius: Theme.radius-control;
+                        background: n == root.current ? Theme.raise2 : over.has-hover ? Theme.raise : transparent;
+                        accessible-role: AccessibleRole.tab;
+                        accessible-label: tab.title + (tab.changed ? ", not saved" : "");
+                        accessible-item-selected: n == root.current;
+                        accessible-action-default => { root.choose(n); }
+                        over := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.choose(n); catcher.focus(); }
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.up && event.button == PointerEventButton.middle) { root.shut(n); }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: Theme.space-wider;
+                            spacing: Theme.space-tight;
+                            name := Words {
+                                text: (tab.changed ? "• " : "") + tab.title;
+                                color: n == root.current ? Theme.fg : Theme.mute;
+                                wrap: no-wrap;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                min-width: 0;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton { icon: "close"; label: "Close " + tab.title; size: Theme.size-button-small; clicked => { root.shut(n); } }
+                            }
+                        }
+                    }
+                }
+            }
+            IconButton { icon: "plus"; label: "New"; clicked => { root.command("new"); } }
+            IconButton { icon: "save"; label: "Save"; clicked => { root.command("save"); } }
+            IconButton { icon: "search"; label: "Find"; on: root.bar != 0; clicked => { root.open-bar(root.bar == 0 ? 1 : 0); } }
+            IconButton { icon: "tune"; label: "Settings"; on: root.settings; clicked => { root.open-settings(); } }
+        }
+
+        Rectangle {
+            visible: root.bar == 1 || root.bar == 2;
+            height: self.visible ? finder.preferred-height : 0px;
+            background: Theme.raise;
+            finder := VerticalLayout {
+                padding: Theme.space-base;
+                spacing: Theme.space-snug;
+                HorizontalLayout {
+                    spacing: Theme.space-tight;
+                    find-field := Field {
+                        placeholder: "Find";
+                        edited => { root.find-changed(); }
+                        accepted(back) => { root.find(back ? -1 : 1); }
+                        escaped => { root.open-bar(0); }
+                    }
+                    Note { text: root.found; wrap: no-wrap; min-width: 64px; horizontal-alignment: center; }
+                    IconButton { icon: "up"; label: "The one before"; clicked => { root.find(-1); } }
+                    IconButton { icon: "down"; label: "The next one"; clicked => { root.find(1); } }
+                    IconButton { icon: "close"; label: "Stop finding"; clicked => { root.open-bar(0); } }
+                }
+                HorizontalLayout {
+                    visible: root.bar == 2;
+                    height: self.visible ? Theme.size-button : 0px;
+                    spacing: Theme.space-tight;
+                    with-field := Field {
+                        placeholder: "Replace with";
+                        accepted(back) => { root.replace(false); }
+                        escaped => { root.open-bar(0); }
+                    }
+                    Button { text: "Replace"; clicked => { root.replace(false); } }
+                    Button { text: "All"; clicked => { root.replace(true); } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-tight;
+                    alignment: start;
+                    Button { text: "Same case"; primary: root.same-case; clicked => { root.same-case = !root.same-case; root.find-changed(); } }
+                    Button { text: "Whole words"; primary: root.whole-words; clicked => { root.whole-words = !root.whole-words; root.find-changed(); } }
+                    Button { text: "Pattern"; primary: root.pattern; clicked => { root.pattern = !root.pattern; root.find-changed(); } }
+                    if root.bar == 1: Button { text: "Replace…"; clicked => { root.open-bar(2); } }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.bar == 3;
+            height: self.visible ? Theme.size-button + 2 * Theme.space-base : 0px;
+            background: Theme.raise;
+            HorizontalLayout {
+                padding: Theme.space-base;
+                spacing: Theme.space-tight;
+                line-field := Field {
+                    placeholder: "Go to line";
+                    accepted(back) => { root.go-to(self.text); root.open-bar(0); }
+                    escaped => { root.open-bar(0); }
+                }
+                IconButton { icon: "close"; label: "Close"; clicked => { root.open-bar(0); } }
+            }
+        }
+        page := Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            clip: true;
+            for line[n] in root.lines: Rectangle {
+                x: 0;
+                y: n * root.row-height - root.shift;
+                width: page.width;
+                height: root.row-height;
+                background: line.current ? Theme.raise : transparent;
+                if root.numbers: Text {
+                    x: 0;
+                    width: root.gutter - Theme.space-section;
+                    height: 100%;
+                    text: line.number;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: line.current ? Theme.accent : Theme.mute;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-editor;
+                }
+                Rectangle {
+                    x: root.gutter;
+                    width: parent.width - self.x;
+                    clip: !root.wrap;
+                    for mark in line.marks: Rectangle {
+                        x: mark.from * root.letter;
+                        width: mark.width * root.letter;
+                        height: 100%;
+                        background: mark.kind == 0 ? Theme.accent.with-alpha(30%) : mark.kind == 1 ? Theme.amber.with-alpha(25%) : Theme.amber.with-alpha(55%);
+                    }
+                    for piece in line.pieces: Text {
+                        x: piece.column * root.letter;
+                        height: 100%;
+                        text: piece.text;
+                        vertical-alignment: center;
+                        color: Theme.fg;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-editor;
+                    }
+                }
+            }
+            if root.empty: Note {
+                x: root.gutter + Theme.space-base;
+                y: 0;
+                height: root.row-height;
+                text: "Type here, or open a file with Ctrl+O";
+            }
+            // Takes what is typed, and is where an input method shows itself.
+            catcher := TextInput {
+                x: root.gutter + root.cursor-column * root.letter;
+                y: max(0, root.cursor-row) * root.row-height - root.shift;
+                width: max(self.preferred-width, Theme.text-cursor);
+                height: root.row-height;
+                visible: true;
+                opacity: root.cursor-row < 0 ? 0 : 1;
+                single-line: true;
+                vertical-alignment: center;
+                color: Theme.accent;
+                font-family: Theme.mono;
+                font-size: Theme.text-editor;
+                text-cursor-width: Theme.text-cursor;
+                accessible-label: "Text of " + (root.tabs.length > 0 ? root.tabs[root.current].title : "the file");
+                edited => {
+                    if (self.text != "") { root.typed(self.text); self.text = ""; }
+                }
+                key-pressed(event) => {
+                    return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+                }
+            }
+            touch := TouchArea {
+                property <bool> finger;
+                property <bool> slid;
+                property <length> last-y;
+                property <length> last-x;
+                mouse-cursor: self.mouse-x < root.gutter ? default : text;
+                function tell(what: int, extend: bool) {
+                    root.point(what, floor((self.mouse-y + root.shift) / root.row-height), (self.mouse-x - root.gutter) / root.letter, extend);
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        self.finger = event.touch-finger-id != 0;
+                        self.slid = false;
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                        catcher.focus();
+                        if (!self.finger && event.button == PointerEventButton.left) { self.tell(0, event.modifiers.shift); }
+                        if (event.button == PointerEventButton.middle) { self.tell(0, false); root.command("paste-selected"); }
+                    } else if (event.kind == PointerEventKind.up) {
+                        // A finger that did not move is a click.
+                        if (self.finger && !self.slid) { self.tell(0, false); }
+                        root.point(2, 0, 0, false);
+                    }
+                }
+                moved => {
+                    if (self.finger) {
+                        if (abs(self.mouse-y - self.last-y) > 6px || self.slid) {
+                            self.slid = true;
+                            root.wheel((self.mouse-x - self.last-x) / root.letter, (self.mouse-y - self.last-y) / root.row-height);
+                            self.last-x = self.mouse-x;
+                            self.last-y = self.mouse-y;
+                        }
+                    } else if (self.pressed) { self.tell(1, true); }
+                }
+                scroll-event(event) => {
+                    root.wheel(event.delta-x / root.letter, event.delta-y / root.row-height);
+                    return accept;
+                }
+            }
+            if root.bar-size < 1: Rectangle {
+                x: parent.width - self.width;
+                width: Theme.space-wider;
+                Rectangle {
+                    x: parent.width - self.width - Theme.space-adjacent;
+                    y: root.bar-from * (parent.height - self.height);
+                    width: Theme.size-bar;
+                    height: max(Theme.touch-target, root.bar-size * parent.height);
+                    border-radius: Theme.radius-dot;
+                    background: slide.has-hover ? Theme.mute : Theme.raise2;
+                }
+                slide := TouchArea {
+                    moved => { if (self.pressed) { root.drag-bar(clamp(self.mouse-y / self.height, 0, 1)); } }
+                    clicked => { root.drag-bar(clamp(self.mouse-y / self.height, 0, 1)); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-wider;
+            padding-right: Theme.space-wider;
+            padding-top: Theme.space-tight;
+            padding-bottom: Theme.space-tight;
+            spacing: Theme.space-wider;
+            Note {
+                text: root.message != "" ? root.message : root.status;
+                color: root.message != "" ? Theme.amber : Theme.mute;
+                horizontal-stretch: 1;
+                min-width: 0;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            Note { text: root.about; wrap: no-wrap; }
+        }
+    }
+
+    if root.settings: Rectangle {
+        x: root.width - self.width - Theme.space-base;
+        y: Theme.size-button + 2 * Theme.space-snug;
+        width: min(380px, root.width - 2 * Theme.space-base);
+        height: choices.preferred-height;
+        border-radius: Theme.radius-card;
+        background: Theme.raise;
+        border-width: Theme.border-thin;
+        border-color: Theme.line-rest;
+        TouchArea { }
+        choices := VerticalLayout {
+            padding: Theme.space-section;
+            spacing: Theme.space-snug;
+            wrapping := Toggle { text: "Wrap long lines"; note: "At the edge of the window"; on: root.wrap;
+                changed on => { if (self.on != root.wrap) { root.set("wrap", self.on ? 1 : 0); } } }
+            numbering := Toggle { text: "Line numbers"; note: "Beside the text"; on: root.numbers;
+                changed on => { if (self.on != root.numbers) { root.set("numbers", self.on ? 1 : 0); } } }
+            spacing := Toggle { text: "Tab types spaces"; note: "Files with tabs keep the ones they have"; on: root.spaces;
+                changed on => { if (self.on != root.spaces) { root.set("spaces", self.on ? 1 : 0); } } }
+            HorizontalLayout {
+                spacing: Theme.space-base;
+                Words { text: "Width of a tab"; horizontal-stretch: 1; }
+                for n in [2, 4, 8]: Button { text: n; primary: root.tab-width == n; clicked => { root.set("tab", n); } }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-base;
+                Words { text: "Size of the text"; horizontal-stretch: 1; }
+                Button { text: "−"; clicked => { root.command("smaller"); } }
+                Words { text: Theme.text-editor / 1px; min-width: Theme.space-gutter; horizontal-alignment: center; }
+                Button { text: "+"; clicked => { root.command("larger"); } }
+            }
+        }
+    }
+
+    if root.ask != "": Rectangle {
+        background: Theme.backdrop;
+        TouchArea { }
+        keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { root.answer(-1); }
+                if (event.text == Key.Return) { root.answer(0); }
+                return accept;
+            }
+        }
+        Rectangle {
+            width: min(420px, parent.width - 2 * Theme.space-section);
+            height: question.preferred-height;
+            border-radius: Theme.radius-panel;
+            background: Theme.bg;
+            border-width: Theme.border-thin;
+            border-color: Theme.line-rest;
+            question := VerticalLayout {
+                padding: Theme.space-gutter;
+                spacing: Theme.space-wider;
+                Words { text: root.ask; font-size: Theme.text-heading; }
+                Note { text: root.ask-note; }
+                if root.answers.length <= 2: HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-base;
+                    Button { text: "Cancel"; clicked => { root.answer(-1); } }
+                    for text[n] in root.answers: Button {
+                        text: text;
+                        primary: n == 0;
+                        clicked => { root.answer(n); }
+                    }
+                }
+                if root.answers.length > 2: VerticalLayout {
+                    spacing: Theme.space-snug;
+                    for text[n] in root.answers: Button {
+                        text: text;
+                        primary: n == 0;
+                        clicked => { root.answer(n); }
+                    }
+                    Button { text: "Cancel"; clicked => { root.answer(-1); } }
+                }
+            }
+        }
+    }
+}
