@@ -33,7 +33,9 @@ jobs:
       - name: Collect the files
         run: |
           mkdir dist
+          cp target/release/breadedit dist/breadedit.unstripped
           cp target/release/breadedit dist/breadedit-x86_64
+          strip dist/breadedit-x86_64
           (cd dist && sha256sum breadedit-x86_64 | cut -d' ' -f1 > breadedit-x86_64.sha256)
           cp data/breadedit.desktop LICENSE bakery.toml dist/
       - uses: actions/upload-artifact@v4
