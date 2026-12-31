@@ -1,4 +1,4 @@
-import { Palette } from "std-widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
 import { Button, Glyph, Label, Note, Ring, Toggle, Words } from "parts.slint";
 import { Theme } from "theme.slint";
 
@@ -507,6 +507,8 @@ export component Editor inherits Window {
                 Words { text: Theme.text-editor / 1px; min-width: Theme.space-gutter; horizontal-alignment: center; }
                 Button { text: "+"; clicked => { root.command("larger"); } }
             }
+            Note { text: "About"; }
+            AboutSlint { height: 112px; }
         }
     }
 

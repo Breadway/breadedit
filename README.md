@@ -47,3 +47,11 @@ private session, such as Knead's `scripts/hidden.sh`.
 - `find`: finding and replacing, with patterns if wanted.
 - `view`: which part of the text is on the screen, and where. Only the lines
   that are needed are laid out, so the length of a file does not matter.
+
+## License
+
+The source code in this repository is licensed under the MIT License; see
+[LICENSE](LICENSE).
+
+Third-party components and their licences are listed in
+[THIRD_PARTY.md](THIRD_PARTY.md).
