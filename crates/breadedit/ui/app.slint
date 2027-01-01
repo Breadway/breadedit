@@ -1,6 +1,7 @@
 import { Palette } from "std-widgets.slint";
-import { Button, Glyph, Label, Note, Ring, Toggle, Words } from "parts.slint";
-import { Theme } from "theme.slint";
+import { Button, Glyph, IconButton, Label, Ring, Toggle } from "@bread-ui/parts.slint";
+import { WrapNote as Note, WrapWords as Words } from "@bread-ui/parts.slint";
+import { Theme } from "@bread-ui/theme.slint";
 
 export { Theme }
 
@@ -13,33 +14,7 @@ export struct Line { number: string, current: bool, pieces: [Piece], marks: [Mar
 export struct Choice { text: string, keys: string, strong: bool }
 export struct Tab { title: string, changed: bool }
 
-component IconButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> on;
-    in property <length> size: Theme.size-button;
-    callback clicked;
-    width: size;
-    height: size;
-    border-radius: Theme.radius-control;
-    background: press.has-hover || on ? Theme.raise2 : transparent;
-    accessible-role: button;
-    accessible-label: label;
-    accessible-action-default => { root.clicked(); }
-    Glyph { name: root.icon; tint: root.on ? Theme.accent : Theme.fg; }
-    press := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    keys := FocusScope {
-        width: 0;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if (event.text == " " || event.text == Key.Return) { root.clicked(); return accept; }
-            return reject;
-        }
-    }
-    Ring { shown: keys.has-focus; corner: root.border-radius; around-width: root.width; around-height: root.height; }
-}
-
-component Field inherits Rectangle {
+component FindField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     callback edited;
@@ -268,22 +243,22 @@ export component Editor inherits Window {
                 spacing: Theme.space-snug;
                 HorizontalLayout {
                     spacing: Theme.space-tight;
-                    find-field := Field {
+                    find-field := FindField {
                         placeholder: "Find";
                         edited => { root.find-changed(); }
                         accepted(back) => { root.find(back ? -1 : 1); }
                         escaped => { root.open-bar(0); }
                     }
                     Note { text: root.found; wrap: no-wrap; min-width: 64px; horizontal-alignment: center; }
-                    IconButton { icon: "up"; label: "The one before"; clicked => { root.find(-1); } }
-                    IconButton { icon: "down"; label: "The next one"; clicked => { root.find(1); } }
+                    IconButton { icon: "chevron-up"; label: "The one before"; clicked => { root.find(-1); } }
+                    IconButton { icon: "chevron-down"; label: "The next one"; clicked => { root.find(1); } }
                     IconButton { icon: "close"; label: "Stop finding"; clicked => { root.open-bar(0); } }
                 }
                 HorizontalLayout {
                     visible: root.bar == 2;
                     height: self.visible ? Theme.size-button : 0px;
                     spacing: Theme.space-tight;
-                    with-field := Field {
+                    with-field := FindField {
                         placeholder: "Replace with";
                         accepted(back) => { root.replace(false); }
                         escaped => { root.open-bar(0); }
@@ -308,7 +283,7 @@ export component Editor inherits Window {
             HorizontalLayout {
                 padding: Theme.space-base;
                 spacing: Theme.space-tight;
-                line-field := Field {
+                line-field := FindField {
                     placeholder: "Go to line";
                     accepted(back) => { root.go-to(self.text); root.open-bar(0); }
                     escaped => { root.open-bar(0); }
