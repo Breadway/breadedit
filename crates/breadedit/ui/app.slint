@@ -1,4 +1,4 @@
-import { Palette } from "std-widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
 import { Button, Glyph, IconButton, Label, Ring, Toggle } from "@bread-ui/parts.slint";
 import { WrapNote as Note, WrapWords as Words } from "@bread-ui/parts.slint";
 import { Theme } from "@bread-ui/theme.slint";
@@ -482,6 +482,8 @@ export component Editor inherits Window {
                 Words { text: Theme.text-editor / 1px; min-width: Theme.space-gutter; horizontal-alignment: center; }
                 Button { text: "+"; clicked => { root.command("larger"); } }
             }
+            Note { text: "About"; }
+            AboutSlint { height: 112px; }
         }
     }
 

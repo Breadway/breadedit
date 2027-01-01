@@ -1226,7 +1226,20 @@ fn run(paths: &[PathBuf]) -> Result<(), String> {
     done
 }
 
+/// Let breadd know of a panic, so that the user can report it. The message stays
+/// out of it, since it can quote what the user has open.
+fn report_panics() {
+    use bread_utils::bug::panic::{Config, configure};
+    configure(Config {
+        app: "edit".into(),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        socket: bread_shared::resolve_socket_path(),
+        include_message: false,
+    });
+}
+
 fn main() -> ExitCode {
+    report_panics();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a| a.to_str()) {
         Some("-V" | "--version") => println!("breadedit {}", env!("CARGO_PKG_VERSION")),
